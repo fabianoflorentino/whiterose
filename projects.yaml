@@ -1,0 +1,120 @@
+projects:
+  - name: whiterose
+    path: /data/projects/whiterose
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: certificate-validate
+    path: /data/projects/certificate-validate
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: fabianoflorentino.dev
+    path: /data/projects/fabianoflorentino.dev
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: fraudctl
+    path: /data/projects/fraudctl
+    goMod:
+      updateStrategy: patch
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: magnetar
+    path: /data/projects/magnetar
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: ntfsck
+    path: /data/projects/ntfsck
+    goMod:
+      updateStrategy: patch
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+
+  - name: secstudy
+    path: /data/projects/secstudy
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+
+  - name: seraph
+    path: /data/projects/seraph
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: srectl
+    path: /data/projects/srectl
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+
+  - name: stckcraw
+    path: /data/projects/stckcraw
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: stracectl
+    path: /data/projects/stracectl
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
+    dockerImage:
+      base: golang:1.27-alpine
+      updateStrategy: minor
+
+  - name: vidctl
+    path: /data/projects/vidctl
+    goMod:
+      updateStrategy: minor
+    goVersion:
+      version: "1.27.1"
+      updateStrategy: minor
