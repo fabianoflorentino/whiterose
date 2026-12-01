@@ -27,16 +27,65 @@ type DockerImageConfig struct {
 
 type GoVersionConfig struct {
 	Version        string         `json:"version" yaml:"version"`
+	Target         string         `json:"target" yaml:"target"`
+	Verify         string         `json:"verify" yaml:"verify"`
+	OnNotReleased  string         `json:"onNotReleased" yaml:"onNotReleased"`
+	CacheTTL       string         `json:"cacheTTL" yaml:"cacheTTL"`
 	UpdateStrategy UpdateStrategy `json:"updateStrategy" yaml:"updateStrategy"`
 }
 
-type UpdateProject struct {
-	Name        string             `json:"name" yaml:"name"`
-	Path        string             `json:"path" yaml:"path"`
-	GoMod       *GoModConfig       `json:"goMod" yaml:"goMod"`
-	GoVersion   *GoVersionConfig   `json:"goVersion" yaml:"goVersion"`
-	DockerImage *DockerImageConfig `json:"dockerImage" yaml:"dockerImage"`
+// DesiredTarget returns the configured target, accepting the legacy version field.
+func (c *GoVersionConfig) DesiredTarget() string {
+	if c == nil {
+		return ""
+	}
+	if c.Target != "" {
+		return c.Target
+	}
+	return c.Version
 }
+
+// VerifyMode returns online, offline or none (defaults to online).
+func (c *GoVersionConfig) VerifyMode() string {
+	if c == nil || c.Verify == "" {
+		return VerifyOnline
+	}
+	return strings.ToLower(c.Verify)
+}
+
+// NotFoundPolicy returns what to do when the target is not a released version.
+func (c *GoVersionConfig) NotFoundPolicy() string {
+	if c == nil || c.OnNotReleased == "" {
+		return NotReleasedSkip
+	}
+	return strings.ToLower(c.OnNotReleased)
+}
+
+// CacheTTLDuration parses cacheTTL, defaulting to 24h.
+func (c *GoVersionConfig) CacheTTLDuration() time.Duration {
+	if c == nil || c.CacheTTL == "" {
+		return 24 * time.Hour
+	}
+	d, err := time.ParseDuration(c.CacheTTL)
+	if err != nil || d < 0 {
+		return 24 * time.Hour
+	}
+	return d
+}
+
+const (
+	VerifyOnline  = "online"
+	VerifyOffline = "offline"
+	VerifyNone    = "none"
+
+	NotReleasedSkip  = "skip"
+	NotReleasedError = "error"
+	NotReleasedClamp = "clamp"
+)
+
+// UpdateProject is kept as an alias for backwards compatibility. A project is
+// the unit managed by every command that reads the projects config.
+type UpdateProject = Project
 
 type UpdateConfig struct {
 	Projects []UpdateProject `json:"projects" yaml:"projects"`
