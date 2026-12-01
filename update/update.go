@@ -5,18 +5,51 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/fabianoflorentino/whiterose/internal/domain/entities"
+	"github.com/fabianoflorentino/whiterose/projects"
 )
 
 type UpdateService struct {
 	prBase   string
 	executor CommandExecutor
+	push     bool
+	releases ReleaseSource
 }
 
 func New() *UpdateService {
-	return &UpdateService{prBase: "main", executor: &RealCommandExecutor{}}
+	return &UpdateService{
+		prBase:   "main",
+		push:     true,
+		executor: &RealCommandExecutor{},
+		releases: defaultReleaseSource(),
+	}
+}
+
+// SetReleaseSource overrides where released Go versions come from.
+func (s *UpdateService) SetReleaseSource(source ReleaseSource) {
+	s.releases = source
+}
+
+// ConfigureReleases selects the online or offline release source.
+func (s *UpdateService) ConfigureReleases(offline, refresh bool) {
+	if offline {
+		path, err := releaseCachePath()
+		if err != nil {
+			s.releases = &OfflineReleaseSource{}
+			return
+		}
+		s.releases = NewOfflineReleaseSource(path)
+		return
+	}
+
+	source := defaultReleaseSource()
+	if cached, ok := source.(*CachedReleaseSource); ok {
+		cached.SetRefresh(refresh)
+	}
+	s.releases = source
 }
 
 type CommandExecutor interface {
@@ -35,69 +68,78 @@ func (s *UpdateService) SetPRBase(base string) {
 	s.prBase = base
 }
 
-func (s *UpdateService) UpdateGoMod(project entities.UpdateProject, strategy entities.UpdateStrategy, major bool) error {
-	projectPath := project.Path
-	if !filepath.IsAbs(projectPath) {
-		projectPath = filepath.Join(project.Path)
+// SetPush controls whether update branches are pushed to origin.
+func (s *UpdateService) SetPush(push bool) {
+	s.push = push
+}
+
+func (s *UpdateService) UpdateGoMod(project entities.UpdateProject, strategy entities.UpdateStrategy, major, dryRun bool) error {
+	change, err := s.PlanGoMod(project, strategy, major)
+	if err != nil {
+		return err
 	}
 
-	goModPath := filepath.Join(projectPath, "go.mod")
-	if _, err := os.Stat(goModPath); err != nil {
-		return fmt.Errorf("go.mod not found in %s: %w", projectPath, err)
+	if dryRun {
+		fmt.Printf("[DRY RUN] Would update go.mod in %s: %s -> %s\n", project.Name, change.Current, change.Target)
+		return nil
 	}
 
-	currentVersion := s.getCurrentGoVersion(goModPath)
-	newVersion := s.calculateNewVersion(currentVersion, strategy, major)
-
-	if err := s.updateGoModFile(goModPath, newVersion); err != nil {
+	goModPath := filepath.Join(project.Path, "go.mod")
+	if err := s.updateGoModFile(goModPath, change.Target); err != nil {
 		return fmt.Errorf("failed to update go.mod: %w", err)
 	}
 
-	if err := s.runGoModTidy(projectPath); err != nil {
+	if err := s.runGoModTidy(project.Path); err != nil {
 		return fmt.Errorf("failed to run go mod tidy: %w", err)
 	}
 
-	fmt.Printf("Updated go.mod in %s: %s -> %s\n", project.Name, currentVersion, newVersion)
+	fmt.Printf("Updated go.mod in %s: %s -> %s\n", project.Name, change.Current, change.Target)
 	return nil
 }
 
-func (s *UpdateService) UpdateGoVersion(project entities.UpdateProject, strategy entities.UpdateStrategy, major bool) error {
-	projectPath := project.Path
-	goModPath := filepath.Join(projectPath, "go.mod")
+func (s *UpdateService) UpdateGoVersion(project entities.UpdateProject, strategy entities.UpdateStrategy, major, dryRun bool) error {
+	change, err := s.PlanGoVersion(project, strategy, major)
+	if err != nil {
+		return err
+	}
 
-	currentVersion := s.getCurrentGoVersion(goModPath)
-	newVersion := s.calculateNewVersion(currentVersion, strategy, major)
+	if dryRun {
+		fmt.Printf("[DRY RUN] Would update Go version in %s: %s -> %s\n", project.Name, change.Current, change.Target)
+		return nil
+	}
 
-	if err := s.updateGoModFile(goModPath, newVersion); err != nil {
+	goModPath := filepath.Join(project.Path, "go.mod")
+	if err := s.updateGoModFile(goModPath, change.Target); err != nil {
 		return fmt.Errorf("failed to update Go version in go.mod: %w", err)
 	}
 
-	fmt.Printf("Updated Go version in %s: %s -> %s\n", project.Name, currentVersion, newVersion)
+	fmt.Printf("Updated Go version in %s: %s -> %s\n", project.Name, change.Current, change.Target)
 	return nil
 }
 
-func (s *UpdateService) UpdateDockerImage(project entities.UpdateProject, strategy entities.UpdateStrategy, major bool) error {
-	projectPath := project.Path
-	dockerfilePath := filepath.Join(projectPath, "Dockerfile")
+func (s *UpdateService) UpdateDockerImage(project entities.UpdateProject, strategy entities.UpdateStrategy, major, dryRun bool) error {
+	change, err := s.PlanDockerImage(project, strategy, major)
+	if err != nil {
+		return err
+	}
 
+	if dryRun {
+		fmt.Printf("[DRY RUN] Would update Docker image in %s: %s -> %s\n", project.Name, change.Current, change.Target)
+		return nil
+	}
+
+	dockerfilePath := filepath.Join(project.Path, "Dockerfile")
 	content, err := os.ReadFile(dockerfilePath)
 	if err != nil {
 		return fmt.Errorf("failed to read Dockerfile: %w", err)
 	}
 
-	currentImage := s.extractDockerImage(string(content))
-	if currentImage == "" {
-		return fmt.Errorf("could not find base image in Dockerfile")
-	}
-
-	newImage := s.calculateNewDockerImage(currentImage, strategy, major)
-
-	newContent := strings.Replace(string(content), currentImage, newImage, 1)
+	newContent := strings.Replace(string(content), change.Current, change.Target, 1)
 	if err := os.WriteFile(dockerfilePath, []byte(newContent), 0644); err != nil {
 		return fmt.Errorf("failed to write Dockerfile: %w", err)
 	}
 
-	fmt.Printf("Updated Docker image in %s: %s -> %s\n", project.Name, currentImage, newImage)
+	fmt.Printf("Updated Docker image in %s: %s -> %s\n", project.Name, change.Current, change.Target)
 	return nil
 }
 
@@ -118,9 +160,15 @@ func (s *UpdateService) CreateBranchAndCommit(project entities.UpdateProject, ch
 		return "", fmt.Errorf("failed to create branch %s: %w\n%s", branchName, err, out)
 	}
 
-	cmd = exec.Command("git", "add", ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git add failed: %w\n%s", err, out)
+	for _, file := range []string{"go.mod", "go.sum", "Dockerfile"} {
+		if _, err := os.Stat(filepath.Join(projectPath, file)); err != nil {
+			continue
+		}
+
+		cmd = exec.Command("git", "add", "--", file)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("git add %s failed: %w\n%s", file, err, out)
+		}
 	}
 
 	commitMsg := "chore: update dependencies\n\n" + strings.Join(changes, "\n")
@@ -130,6 +178,11 @@ func (s *UpdateService) CreateBranchAndCommit(project entities.UpdateProject, ch
 	}
 
 	fmt.Printf("Created branch %s with commit\n", branchName)
+
+	if !s.push {
+		fmt.Println("Skipped push (--no-push)")
+		return branchName, nil
+	}
 
 	cmd = exec.Command("git", "push", "origin", branchName)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -161,12 +214,37 @@ func (s *UpdateService) CreatePRWithBase(project entities.UpdateProject, branchN
 }
 
 func (s *UpdateService) LoadUpdateConfig(configPath string) ([]entities.UpdateProject, error) {
-	data, err := os.ReadFile(configPath)
+	return projects.Load(configPath)
+}
+
+// CurrentBranch returns the branch currently checked out in the project.
+func (s *UpdateService) CurrentBranch(project entities.UpdateProject) string {
+	cmd := exec.Command("git", "-C", project.Path, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config: %w", err)
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// DirtyTargetFiles returns the update-managed files (go.mod, go.sum, Dockerfile)
+// that already have uncommitted changes, so callers can avoid mixing them into
+// an update commit.
+func (s *UpdateService) DirtyTargetFiles(project entities.UpdateProject) ([]string, error) {
+	cmd := exec.Command("git", "-C", project.Path, "status", "--porcelain", "--", "go.mod", "go.sum", "Dockerfile")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
 	}
 
-	return entities.ParseUpdateConfig(data)
+	var files []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line != "" {
+			files = append(files, strings.TrimSpace(line))
+		}
+	}
+
+	return files, nil
 }
 
 func (s *UpdateService) getCurrentGoVersion(goModPath string) string {
@@ -186,15 +264,25 @@ func (s *UpdateService) calculateNewVersion(current string, strategy entities.Up
 	}
 
 	parts := strings.Split(current, ".")
-	if len(parts) < 3 {
-		return "1.25.0"
+	if len(parts) < 2 {
+		return current
 	}
 
-	majorNum := 0
-	minorNum := 0
+	majorNum, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return current
+	}
+
+	minorNum, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return current
+	}
+
 	patchNum := 0
-	if _, err := fmt.Sscanf(current, "%d.%d.%d", &majorNum, &minorNum, &patchNum); err != nil {
-		return "1.25.0"
+	if len(parts) >= 3 {
+		if patch, err := strconv.Atoi(parts[2]); err == nil {
+			patchNum = patch
+		}
 	}
 
 	if major {
@@ -224,9 +312,12 @@ func (s *UpdateService) extractDockerImage(dockerfile string) string {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "FROM ") {
-			parts := strings.Fields(line)
-			if len(parts) >= 2 {
-				return parts[1]
+			fields := strings.Fields(line)
+			for _, field := range fields[1:] {
+				if strings.HasPrefix(field, "--") {
+					continue
+				}
+				return field
 			}
 		}
 	}
@@ -294,6 +385,16 @@ func (s *UpdateService) updateGoModFile(path string, version string) error {
 }
 
 func (s *UpdateService) runGoModTidy(projectPath string) error {
+	origDir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+
+	if err := os.Chdir(projectPath); err != nil {
+		return err
+	}
+
 	out, err := s.executor.Run("go", "mod", "tidy")
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, out)

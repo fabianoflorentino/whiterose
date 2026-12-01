@@ -3,6 +3,7 @@ package update
 import (
 	"encoding/json"
 	"fmt"
+	"go/version"
 	"io"
 	"net/http"
 	"os"
@@ -53,10 +54,24 @@ func (vc *VersionChecker) WithExecutor(exec CommandExecutor) *VersionChecker {
 	}
 }
 
+func (vc *VersionChecker) runInDir(dir string, cmd string, args ...string) (string, error) {
+	origDir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+
+	if err := os.Chdir(dir); err != nil {
+		return "", err
+	}
+
+	return vc.executor.Run(cmd, args...)
+}
+
 func (vc *VersionChecker) ListGoVersions() error {
 	fmt.Println("Fetching Go versions...")
 
-	resp, err := vc.httpClient.Get("https://go.dev/dl/?mode=json")
+	resp, err := vc.httpClient.Get("https://go.dev/dl/?mode=json&include=all")
 	if err != nil {
 		return fmt.Errorf("failed to fetch Go versions: %w", err)
 	}
@@ -88,14 +103,18 @@ func (vc *VersionChecker) ListGoVersions() error {
 		}
 	}
 
-	sort.Sort(sort.Reverse(sort.StringSlice(stable)))
+	sort.Slice(stable, func(i, j int) bool {
+		return version.Compare(stable[i], stable[j]) > 0
+	})
 	for _, v := range stable[:min(10, len(stable))] {
 		fmt.Printf("  %s (stable)\n", v)
 	}
 
 	if len(unstable) > 0 {
 		fmt.Println("\nUnstable versions:")
-		sort.Sort(sort.Reverse(sort.StringSlice(unstable)))
+		sort.Slice(unstable, func(i, j int) bool {
+			return version.Compare(unstable[i], unstable[j]) > 0
+		})
 		for _, v := range unstable[:min(5, len(unstable))] {
 			fmt.Printf("  %s\n", v)
 		}
@@ -115,10 +134,10 @@ func (vc *VersionChecker) GetCurrentGoVersion(goModPath string) string {
 	return ""
 }
 
-func (vc *VersionChecker) ListGoLibUpdates(goModPath string) error {
+func (vc *VersionChecker) ListGoLibUpdates(projectPath string) error {
 	fmt.Println("Checking for library updates...")
 
-	out, err := vc.executor.Run("go", "list", "-m", "-u", "all")
+	out, err := vc.runInDir(projectPath, "go", "list", "-m", "-u", "all")
 	if err != nil {
 		return fmt.Errorf("failed to list updates: %w", err)
 	}
@@ -143,15 +162,15 @@ func (vc *VersionChecker) ListGoLibUpdates(goModPath string) error {
 	return nil
 }
 
-func (vc *VersionChecker) UpdatePackages(goModPath string, strategy string, dryRun bool) error {
+func (vc *VersionChecker) UpdatePackages(projectPath string, strategy string, dryRun bool) error {
 	fmt.Println("Updating packages...")
 
 	var out string
 	var err error
 	if dryRun {
-		out, err = vc.executor.Run("go", "get", "-u", "./...", "-dry-run")
+		out, err = vc.runInDir(projectPath, "go", "get", "-u", "-n", "./...")
 	} else {
-		out, err = vc.executor.Run("go", "get", "-u", "./...")
+		out, err = vc.runInDir(projectPath, "go", "get", "-u", "./...")
 	}
 	if err != nil {
 		if dryRun {
@@ -181,7 +200,7 @@ func (vc *VersionChecker) UpdatePackages(goModPath string, strategy string, dryR
 
 	if !dryRun {
 		fmt.Println("\nRunning go mod tidy...")
-		tidyOut, tidyErr := vc.executor.Run("go", "mod", "tidy")
+		tidyOut, tidyErr := vc.runInDir(projectPath, "go", "mod", "tidy")
 		if tidyErr != nil {
 			return fmt.Errorf("go mod tidy failed: %w\n%s", tidyErr, tidyOut)
 		}

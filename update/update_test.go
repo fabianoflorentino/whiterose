@@ -42,7 +42,9 @@ func TestCalculateNewVersion(t *testing.T) {
 		{"major", "1.24.0", entities.StrategyMajor, false, "2.0.0-rc.1"},
 		{"major flag", "1.24.0", entities.StrategyPatch, true, "2.0.0-rc.1"},
 		{"empty", "", entities.StrategyPatch, false, "1.25.0"},
-		{"invalid", "1.2", entities.StrategyPatch, false, "1.25.0"},
+		{"two parts patch", "1.2", entities.StrategyPatch, false, "1.2.1"},
+		{"two parts minor", "1.27", entities.StrategyMinor, false, "1.28.0"},
+		{"invalid", "abc", entities.StrategyPatch, false, "abc"},
 	}
 
 	for _, tt := range tests {
@@ -67,6 +69,8 @@ func TestExtractDockerImage(t *testing.T) {
 		{"no FROM", "RUN echo hello", ""},
 		{"lowercase", "from golang:1.20", ""},
 		{"multi", "RUN ls\nFROM alpine:latest", "alpine:latest"},
+		{"platform flag", "FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build", "golang:1.27-alpine"},
+		{"as alias", "FROM golang:1.27-alpine AS build", "golang:1.27-alpine"},
 	}
 
 	for _, tt := range tests {
@@ -105,21 +109,21 @@ func TestCalculateNewDockerImage(t *testing.T) {
 }
 
 func TestUpdateGoMod_FileNotFound(t *testing.T) {
-	err := New().UpdateGoMod(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false)
+	err := New().UpdateGoMod(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false, false)
 	if err == nil {
 		t.Error("expected error")
 	}
 }
 
 func TestUpdateGoVersion(t *testing.T) {
-	err := New().UpdateGoVersion(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false)
+	err := New().UpdateGoVersion(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false, false)
 	if err == nil {
 		t.Error("expected error")
 	}
 }
 
 func TestUpdateDockerImage(t *testing.T) {
-	err := New().UpdateDockerImage(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false)
+	err := New().UpdateDockerImage(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false, false)
 	if err == nil {
 		t.Error("expected error")
 	}
@@ -340,7 +344,7 @@ func TestUpdateService_UpdateGoMod_Success(t *testing.T) {
 		},
 	}
 
-	err := s.UpdateGoMod(entities.UpdateProject{Name: "test", Path: tmpDir}, entities.StrategyMinor, false)
+	err := s.UpdateGoMod(entities.UpdateProject{Name: "test", Path: tmpDir}, entities.StrategyMinor, false, false)
 	if err != nil {
 		t.Errorf("UpdateGoMod() error = %v", err)
 	}
@@ -348,6 +352,35 @@ func TestUpdateService_UpdateGoMod_Success(t *testing.T) {
 	content, _ := os.ReadFile(goModPath)
 	if !strings.Contains(string(content), "go 1.25.0") {
 		t.Errorf("go.mod not updated: %s", string(content))
+	}
+}
+
+func TestUpdateService_UpdateGoMod_DryRun_DoesNotWrite(t *testing.T) {
+	tmpDir := t.TempDir()
+	goModPath := filepath.Join(tmpDir, "go.mod")
+	original := "module test\n\ngo 1.24.0\n\nrequire ()\n"
+
+	if err := os.WriteFile(goModPath, []byte(original), 0644); err != nil {
+		t.Fatalf("failed to create go.mod: %v", err)
+	}
+
+	s := &UpdateService{
+		executor: &mocks.MockCommandExecutor{
+			RunFunc: func(cmd string, args ...string) (string, error) {
+				t.Errorf("executor must not be called during dry-run, got: %s %v", cmd, args)
+				return "", nil
+			},
+		},
+	}
+
+	err := s.UpdateGoMod(entities.UpdateProject{Name: "test", Path: tmpDir}, entities.StrategyMinor, false, true)
+	if err != nil {
+		t.Errorf("UpdateGoMod() error = %v", err)
+	}
+
+	content, _ := os.ReadFile(goModPath)
+	if string(content) != original {
+		t.Errorf("go.mod changed during dry-run: %s", string(content))
 	}
 }
 

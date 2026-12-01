@@ -16,17 +16,21 @@ import (
 )
 
 var (
-	updateGoMod       bool
-	updateGoVersion   bool
-	updateDockerImage bool
-	updatePackages    bool
-	updateMajor       bool
-	updateConfigPath  string
-	updateList        bool
-	updatePR          bool
-	updateReport      bool
-	updateDryRun      bool
-	updateBase        string
+	updateGoMod          bool
+	updateGoVersion      bool
+	updateDockerImage    bool
+	updatePackages       bool
+	updateMajor          bool
+	updateConfigPath     string
+	updateList           bool
+	updatePR             bool
+	updateReport         bool
+	updateDryRun         bool
+	updateBase           string
+	updateNoPush         bool
+	updateAllowDowngrade bool
+	updateOffline        bool
+	updateRefresh        bool
 )
 
 var updateCmd = &cobra.Command{
@@ -73,6 +77,8 @@ The command will:
 		}
 
 		service := update.New()
+		service.SetPush(!updateNoPush)
+		service.ConfigureReleases(updateOffline, updateRefresh)
 
 		projects, err := service.LoadUpdateConfig(updateConfigPath)
 		if err != nil {
@@ -80,45 +86,83 @@ The command will:
 			os.Exit(1)
 		}
 
-		if len(projects) == 0 {
-			fmt.Println("No projects found in config.")
-			os.Exit(0)
+		if updateDryRun && (updateGoMod || updateGoVersion || updateDockerImage) {
+			runDryRunPlan(service, projects)
+			return
 		}
 
 		for _, project := range projects {
 			fmt.Printf("\n--- Updating %s ---\n", project.Name)
+
+			if dirty, err := service.DirtyTargetFiles(project); err == nil && len(dirty) > 0 {
+				fmt.Fprintf(os.Stderr, "Skipping %s: update targets already modified: %s\n", project.Name, strings.Join(dirty, "; "))
+				continue
+			}
 
 			var changes []string
 			var err error
 
 			if updateGoMod && project.GoMod != nil {
 				parsedStrategy := entities.ParseUpdateStrategy(project.GoMod.UpdateStrategy.String())
-				err = service.UpdateGoMod(project, parsedStrategy, updateMajor)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error updating go.mod: %v\n", err)
+				change, planErr := service.PlanGoMod(project, parsedStrategy, updateMajor)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating go.mod: %v\n", planErr)
 					continue
 				}
-				changes = append(changes, "Updated go.mod dependencies")
+				switch change.Status {
+				case update.StatusUpToDate:
+				case update.StatusUnreleased, update.StatusUnverified:
+					fmt.Printf("Skipping %s: go.mod target %q is %s\n", project.Name, change.Target, change.Status)
+				default:
+					if err := service.UpdateGoMod(project, parsedStrategy, updateMajor, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating go.mod: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated go.mod dependencies")
+				}
 			}
 
 			if updateGoVersion && project.GoVersion != nil {
 				parsedStrategy := entities.ParseUpdateStrategy(project.GoVersion.UpdateStrategy.String())
-				err = service.UpdateGoVersion(project, parsedStrategy, updateMajor)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error updating Go version: %v\n", err)
+				change, planErr := service.PlanGoVersion(project, parsedStrategy, updateMajor)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating Go version: %v\n", planErr)
 					continue
 				}
-				changes = append(changes, "Updated Go version")
+				if change.Status == update.StatusDowngrade && !updateAllowDowngrade {
+					if !confirmDowngrade(project.Name, change.Current, change.Target) {
+						fmt.Printf("Keeping %s for %s (downgrade not confirmed)\n", change.Current, project.Name)
+						change.Status = update.StatusUpToDate
+					}
+				}
+
+				switch change.Status {
+				case update.StatusUpToDate:
+				case update.StatusUnreleased, update.StatusUnverified:
+					fmt.Printf("Skipping %s: Go %q is %s\n", project.Name, change.Target, change.Status)
+				default:
+					if err := service.UpdateGoVersion(project, parsedStrategy, updateMajor, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating Go version: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated Go version")
+				}
 			}
 
 			if updateDockerImage && project.DockerImage != nil {
 				parsedStrategy := entities.ParseUpdateStrategy(project.DockerImage.UpdateStrategy.String())
-				err = service.UpdateDockerImage(project, parsedStrategy, updateMajor)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error updating Docker image: %v\n", err)
+				change, planErr := service.PlanDockerImage(project, parsedStrategy, updateMajor)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating Docker image: %v\n", planErr)
 					continue
 				}
-				changes = append(changes, "Updated Docker base image")
+				if change.Status != "up-to-date" {
+					if err := service.UpdateDockerImage(project, parsedStrategy, updateMajor, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating Docker image: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated Docker base image")
+				}
 			}
 
 			if updatePackages && project.GoMod != nil {
@@ -154,6 +198,57 @@ The command will:
 			}
 		}
 	},
+}
+
+func runDryRunPlan(service *update.UpdateService, list []entities.UpdateProject) {
+	changes := make([]update.PlannedChange, 0, len(list))
+
+	for _, project := range list {
+		branch := service.CurrentBranch(project)
+
+		if updateGoMod && project.GoMod != nil {
+			strategy := entities.ParseUpdateStrategy(project.GoMod.UpdateStrategy.String())
+			change, err := service.PlanGoMod(project, strategy, updateMajor)
+			changes = append(changes, dryRunChange(project, branch, "go.mod", change, err))
+		}
+
+		if updateGoVersion && project.GoVersion != nil {
+			strategy := entities.ParseUpdateStrategy(project.GoVersion.UpdateStrategy.String())
+			change, err := service.PlanGoVersion(project, strategy, updateMajor)
+			changes = append(changes, dryRunChange(project, branch, "go version", change, err))
+		}
+
+		if updateDockerImage && project.DockerImage != nil {
+			strategy := entities.ParseUpdateStrategy(project.DockerImage.UpdateStrategy.String())
+			change, err := service.PlanDockerImage(project, strategy, updateMajor)
+			changes = append(changes, dryRunChange(project, branch, "docker image", change, err))
+		}
+	}
+
+	update.PrintPlan(os.Stdout, changes)
+
+	if updatePackages {
+		for _, project := range list {
+			if project.GoMod == nil {
+				continue
+			}
+
+			fmt.Printf("\n--- %s: packages ---\n", project.Name)
+			checker := update.NewVersionChecker()
+			if err := checker.UpdatePackages(project.Path, "patch", true); err != nil {
+				fmt.Fprintf(os.Stderr, "Error updating packages: %v\n", err)
+			}
+		}
+	}
+}
+
+func dryRunChange(project entities.UpdateProject, branch, kind string, change update.PlannedChange, err error) update.PlannedChange {
+	if err != nil {
+		return update.PlannedChange{Project: project.Name, Branch: branch, Kind: kind, Status: "ERROR: " + err.Error()}
+	}
+
+	change.Branch = branch
+	return change
 }
 
 func runListVersions() {
@@ -205,6 +300,17 @@ func runListVersions() {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		}
 	}
+}
+
+func confirmDowngrade(project, current, target string) bool {
+	fmt.Printf("WARNING: %s would be downgraded from %s to %s.\n", project, current, target)
+	fmt.Print("Continue with downgrade? (yes/no): ")
+
+	reader := bufio.NewReader(os.Stdin)
+	input, _ := reader.ReadString('\n')
+	input = strings.TrimSpace(strings.ToLower(input))
+
+	return input == "yes"
 }
 
 func confirmMajorUpdate() bool {
@@ -338,6 +444,10 @@ func init() {
 	updateCmd.Flags().BoolVarP(&updatePR, "pr", "r", false, "Create pull request after pushing (requires gh cli)")
 	updateCmd.Flags().BoolVarP(&updateReport, "report", "e", false, "Generate a report with available updates and optionally create PR")
 	updateCmd.Flags().BoolVarP(&updateDryRun, "dry-run", "n", false, "Show what would be updated without making changes")
-	updateCmd.Flags().StringVarP(&updateConfigPath, "config", "c", "", "Path to update config file")
+	updateCmd.Flags().BoolVar(&updateNoPush, "no-push", false, "Create the update branch/commit locally without pushing to origin")
+	updateCmd.Flags().BoolVar(&updateAllowDowngrade, "allow-downgrade", false, "Allow downgrading the Go version without confirmation")
+	updateCmd.Flags().BoolVar(&updateOffline, "offline", false, "Use only cached Go releases (no network)")
+	updateCmd.Flags().BoolVar(&updateRefresh, "refresh-versions", false, "Ignore the Go releases cache and fetch again")
+	updateCmd.Flags().StringVarP(&updateConfigPath, "config", "c", "projects.yaml", "Path to projects config file")
 	updateCmd.Flags().StringVarP(&updateBase, "base", "b", "main", "Base branch for PR")
 }
