@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -12,6 +13,23 @@ func TestLoad(t *testing.T) {
 	}
 	if cfg == nil {
 		t.Fatal("Load() returned nil")
+	}
+}
+
+func TestHasConfigFile_InHomeDir(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	configDir := filepath.Join(homeDir, ".config")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatalf("failed to create config dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "whiterose.yaml"), []byte("git:\n  base: main\n"), 0644); err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+
+	if !HasConfigFile() {
+		t.Error("HasConfigFile() = false, want true")
 	}
 }
 

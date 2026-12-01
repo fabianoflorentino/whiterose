@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -16,7 +17,7 @@ type Config struct {
 }
 
 type GitConfig struct {
-	User string
+	User  string
 	Token string
 	Base  string
 }
@@ -69,9 +70,9 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		Git: GitConfig{
-			User: v.GetString("git.user"),
+			User:  v.GetString("git.user"),
 			Token: v.GetString("git.token"),
-			Base: v.GetString("git.base"),
+			Base:  v.GetString("git.base"),
 		},
 		SSH: SSHConfig{
 			KeyPath: v.GetString("ssh.keyPath"),
@@ -97,6 +98,23 @@ func LoadOrDefault() *Config {
 		}
 	}
 	return cfg
+}
+
+// HasConfigFile reports whether a whiterose config file exists, using the same
+// locations searched by Load.
+func HasConfigFile() bool {
+	homeDir, err := os.UserHomeDir()
+	if err == nil {
+		if _, err := os.Stat(filepath.Join(homeDir, ".config", "whiterose.yaml")); err == nil {
+			return true
+		}
+	}
+
+	if _, err := os.Stat("whiterose.yaml"); err == nil {
+		return true
+	}
+
+	return false
 }
 
 func GetConfigPath() string {
