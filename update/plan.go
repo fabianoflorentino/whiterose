@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -20,6 +21,7 @@ const (
 	StatusUnreleased = "unreleased"
 	StatusUnverified = "unverified"
 	StatusClamped    = "clamped"
+	StatusBlocked    = "blocked"
 )
 
 // PlannedChange describes a single update that would be applied to a project.
@@ -67,29 +69,41 @@ func (s *UpdateService) PlanGoVersion(project entities.UpdateProject, strategy e
 
 	current := s.getCurrentGoVersion(goModPath)
 	cfg := project.GoVersion
+	if cfg == nil {
+		return newChange(project, "go version", current, ""), nil
+	}
 
-	if cfg != nil {
-		if cached, ok := s.releases.(*CachedReleaseSource); ok {
-			cached.SetTTL(cfg.CacheTTLDuration())
-		}
+	guard, guardEnabled := guardStrategy(project)
+	if major {
+		guard = entities.StrategyMajor
+		guardEnabled = true
+	}
+
+	if cached, ok := s.releases.(*CachedReleaseSource); ok {
+		cached.SetTTL(cfg.CacheTTLDuration())
 	}
 
 	desired := strings.ToLower(strings.TrimSpace(cfg.DesiredTarget()))
 	resolutionNeeded := desired == "latest-stable" || desired == "stable" ||
 		desired == "latest-patch" || desired == "latest" || desired == "next-minor"
-	verify := cfg != nil && cfg.VerifyMode() != entities.VerifyNone
+	verify := cfg.VerifyMode() != entities.VerifyNone
+	guardNeedsReleases := guardEnabled && guard == entities.StrategyMinor
 
 	var releases []string
-	if resolutionNeeded || verify {
+	if resolutionNeeded || verify || guardNeedsReleases {
 		fetched, err := s.loadReleases()
 		if err != nil {
-			target := normalizeGoVersion(desired)
-			if resolutionNeeded {
-				target = ""
+			if resolutionNeeded || verify {
+				target := normalizeGoVersion(desired)
+				if resolutionNeeded {
+					target = ""
+				}
+				return newChangeWithStatus(project, "go version", current, target, StatusUnverified), nil
 			}
-			return newChangeWithStatus(project, "go version", current, target, StatusUnverified), nil
+			releases = nil
+		} else {
+			releases = fetched
 		}
-		releases = fetched
 	}
 
 	var target string
@@ -111,6 +125,11 @@ func (s *UpdateService) PlanGoVersion(project entities.UpdateProject, strategy e
 	}
 
 	change := newChange(project, "go version", current, target)
+
+	if guardEnabled && guardBlocks(current, target, guard, releases) {
+		change.Status = StatusBlocked
+		return change, nil
+	}
 
 	if verify && !hasVersion(releases, target) {
 		switch cfg.NotFoundPolicy() {
@@ -166,6 +185,74 @@ func withGoPrefix(v string) string {
 	return "go" + v
 }
 
+// guardStrategy returns the update strategy that locks how far the Go version
+// may move. The lock is read from goMod.updateStrategy; when it is absent there
+// is no lock and any target is allowed.
+func guardStrategy(project entities.UpdateProject) (entities.UpdateStrategy, bool) {
+	if project.GoMod != nil && project.GoMod.UpdateStrategy != "" {
+		return entities.ParseUpdateStrategy(project.GoMod.UpdateStrategy.String()), true
+	}
+	return entities.StrategyPatch, false
+}
+
+// guardBlocks reports whether the target is beyond what the strategy permits.
+//
+//	patch: same minor line only (1.27.x).
+//	minor: same minor line, or a newer minor only if it has a stable release.
+//	major: any version.
+func guardBlocks(current, target string, strategy entities.UpdateStrategy, releases []string) bool {
+	if current == "" || target == "" {
+		return false
+	}
+	if version.Compare(withGoPrefix(target), withGoPrefix(current)) <= 0 {
+		return false
+	}
+
+	cmaj, cmin, cok := parseMajorMinor(current)
+	tmaj, tmin, tok := parseMajorMinor(target)
+	if !cok || !tok {
+		return false
+	}
+
+	switch strategy {
+	case entities.StrategyMajor:
+		return false
+	case entities.StrategyMinor:
+		if tmaj != cmaj {
+			return true
+		}
+		if tmin > cmin {
+			return !hasMinorStable(releases, tmaj, tmin)
+		}
+		return false
+	default:
+		return tmaj != cmaj || tmin != cmin
+	}
+}
+
+func parseMajorMinor(v string) (int, int, bool) {
+	parts := strings.Split(normalizeGoVersion(v), ".")
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	maj, err1 := strconv.Atoi(parts[0])
+	min, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return maj, min, true
+}
+
+func hasMinorStable(releases []string, maj, min int) bool {
+	prefix := fmt.Sprintf("%d.%d.", maj, min)
+	for _, v := range releases {
+		if strings.HasPrefix(normalizeGoVersion(v), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *UpdateService) planGoDirective(project entities.UpdateProject, kind string, strategy entities.UpdateStrategy, major bool) (PlannedChange, error) {
 	goModPath := filepath.Join(project.Path, "go.mod")
 	if _, err := os.Stat(goModPath); err != nil {
@@ -192,6 +279,11 @@ func (s *UpdateService) PlanDockerImage(project entities.UpdateProject, strategy
 	}
 
 	target := s.calculateNewDockerImage(current, strategy, major)
+	if goTarget := concreteGoTarget(project); goTarget != "" {
+		if derived := deriveDockerTag(current, goTarget); derived != "" {
+			target = derived
+		}
+	}
 	return newChange(project, "docker image", current, target), nil
 }
 

@@ -113,6 +113,14 @@ func (s *UpdateService) UpdateGoVersion(project entities.UpdateProject, strategy
 		return fmt.Errorf("failed to update Go version in go.mod: %w", err)
 	}
 
+	if _, err := setToolVersionsGoVersion(project.Path, change.Target); err != nil {
+		return fmt.Errorf("failed to update .tool-versions: %w", err)
+	}
+
+	if err := s.runGoModTidy(project.Path); err != nil {
+		return fmt.Errorf("failed to run go mod tidy: %w", err)
+	}
+
 	fmt.Printf("Updated Go version in %s: %s -> %s\n", project.Name, change.Current, change.Target)
 	return nil
 }
@@ -160,7 +168,7 @@ func (s *UpdateService) CreateBranchAndCommit(project entities.UpdateProject, ch
 		return "", fmt.Errorf("failed to create branch %s: %w\n%s", branchName, err, out)
 	}
 
-	for _, file := range []string{"go.mod", "go.sum", "Dockerfile"} {
+	for _, file := range []string{"go.mod", "go.sum", "Dockerfile", ".tool-versions"} {
 		if _, err := os.Stat(filepath.Join(projectPath, file)); err != nil {
 			continue
 		}
@@ -231,7 +239,7 @@ func (s *UpdateService) CurrentBranch(project entities.UpdateProject) string {
 // that already have uncommitted changes, so callers can avoid mixing them into
 // an update commit.
 func (s *UpdateService) DirtyTargetFiles(project entities.UpdateProject) ([]string, error) {
-	cmd := exec.Command("git", "-C", project.Path, "status", "--porcelain", "--", "go.mod", "go.sum", "Dockerfile")
+	cmd := exec.Command("git", "-C", project.Path, "status", "--porcelain", "--", "go.mod", "go.sum", "Dockerfile", ".tool-versions")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -363,6 +371,52 @@ func (s *UpdateService) calculateNewDockerImage(current string, strategy entitie
 	}
 
 	return image + ":" + newVersion
+}
+
+// concreteGoTarget returns the configured Go version when it is a literal
+// version (not a latest-* keyword), normalized without the "go" prefix.
+func concreteGoTarget(project entities.UpdateProject) string {
+	if project.GoVersion == nil {
+		return ""
+	}
+
+	desired := strings.ToLower(strings.TrimSpace(project.GoVersion.DesiredTarget()))
+	switch desired {
+	case "", "latest-stable", "stable", "latest-patch", "latest", "next-minor":
+		return ""
+	}
+
+	if _, _, ok := parseMajorMinor(desired); !ok {
+		return ""
+	}
+
+	return normalizeGoVersion(desired)
+}
+
+// deriveDockerTag rebuilds a golang base image tag using the target Go version
+// while preserving the tag suffix (e.g. golang:1.27-alpine -> golang:1.27.5-alpine).
+// It returns "" when the image is not golang or the tag has no version prefix.
+func deriveDockerTag(current, goVersion string) string {
+	parts := strings.SplitN(current, ":", 2)
+	if len(parts) != 2 {
+		return ""
+	}
+
+	image := parts[0]
+	if !strings.Contains(image, "golang") {
+		return ""
+	}
+
+	tag := parts[1]
+	i := 0
+	for i < len(tag) && (tag[i] >= '0' && tag[i] <= '9' || tag[i] == '.') {
+		i++
+	}
+	if i == 0 {
+		return ""
+	}
+
+	return image + ":" + goVersion + tag[i:]
 }
 
 func (s *UpdateService) updateGoModFile(path string, version string) error {

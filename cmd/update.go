@@ -102,27 +102,7 @@ The command will:
 			var changes []string
 			var err error
 
-			if updateGoMod && project.GoMod != nil {
-				parsedStrategy := entities.ParseUpdateStrategy(project.GoMod.UpdateStrategy.String())
-				change, planErr := service.PlanGoMod(project, parsedStrategy, updateMajor)
-				if planErr != nil {
-					fmt.Fprintf(os.Stderr, "Error updating go.mod: %v\n", planErr)
-					continue
-				}
-				switch change.Status {
-				case update.StatusUpToDate:
-				case update.StatusUnreleased, update.StatusUnverified:
-					fmt.Printf("Skipping %s: go.mod target %q is %s\n", project.Name, change.Target, change.Status)
-				default:
-					if err := service.UpdateGoMod(project, parsedStrategy, updateMajor, updateDryRun); err != nil {
-						fmt.Fprintf(os.Stderr, "Error updating go.mod: %v\n", err)
-						continue
-					}
-					changes = append(changes, "Updated go.mod dependencies")
-				}
-			}
-
-			if updateGoVersion && project.GoVersion != nil {
+			if (updateGoMod || updateGoVersion) && project.GoVersion != nil {
 				parsedStrategy := entities.ParseUpdateStrategy(project.GoVersion.UpdateStrategy.String())
 				change, planErr := service.PlanGoVersion(project, parsedStrategy, updateMajor)
 				if planErr != nil {
@@ -138,6 +118,8 @@ The command will:
 
 				switch change.Status {
 				case update.StatusUpToDate:
+				case update.StatusBlocked:
+					fmt.Printf("Skipping %s: Go %q is blocked by update strategy\n", project.Name, change.Target)
 				case update.StatusUnreleased, update.StatusUnverified:
 					fmt.Printf("Skipping %s: Go %q is %s\n", project.Name, change.Target, change.Status)
 				default:
@@ -206,13 +188,7 @@ func runDryRunPlan(service *update.UpdateService, list []entities.UpdateProject)
 	for _, project := range list {
 		branch := service.CurrentBranch(project)
 
-		if updateGoMod && project.GoMod != nil {
-			strategy := entities.ParseUpdateStrategy(project.GoMod.UpdateStrategy.String())
-			change, err := service.PlanGoMod(project, strategy, updateMajor)
-			changes = append(changes, dryRunChange(project, branch, "go.mod", change, err))
-		}
-
-		if updateGoVersion && project.GoVersion != nil {
+		if (updateGoMod || updateGoVersion) && project.GoVersion != nil {
 			strategy := entities.ParseUpdateStrategy(project.GoVersion.UpdateStrategy.String())
 			change, err := service.PlanGoVersion(project, strategy, updateMajor)
 			changes = append(changes, dryRunChange(project, branch, "go version", change, err))
@@ -436,7 +412,8 @@ func init() {
 	rootCmd.AddCommand(updateCmd)
 
 	updateCmd.Flags().BoolVarP(&updateGoMod, "go-mod", "g", false, "Update/List go.mod dependencies")
-	updateCmd.Flags().BoolVarP(&updateGoVersion, "go-version", "v", false, "Update/List Go version")
+	updateCmd.Flags().BoolVarP(&updateGoVersion, "go-version", "v", false, "Update Go version (go.mod + .tool-versions) to the configured target")
+	_ = updateCmd.Flags().MarkDeprecated("go-mod", "use --go-version instead")
 	updateCmd.Flags().BoolVarP(&updateDockerImage, "docker-image", "d", false, "Update/List Docker base image")
 	updateCmd.Flags().BoolVarP(&updatePackages, "packages", "p", false, "Update Go packages to latest versions")
 	updateCmd.Flags().BoolVarP(&updateMajor, "major", "m", false, "Update major version (requires confirmation)")

@@ -108,6 +108,31 @@ func TestCalculateNewDockerImage(t *testing.T) {
 	}
 }
 
+func TestDeriveDockerTag(t *testing.T) {
+	tests := []struct {
+		name      string
+		current   string
+		goVersion string
+		want      string
+	}{
+		{"alpine", "golang:1.27-alpine", "1.27.5", "golang:1.27.5-alpine"},
+		{"alpine versioned", "golang:1.27.4-alpine", "1.27.5", "golang:1.27.5-alpine"},
+		{"bookworm", "golang:1.26-bookworm", "1.27.5", "golang:1.27.5-bookworm"},
+		{"no suffix", "golang:1.27", "1.27.5", "golang:1.27.5"},
+		{"non golang", "alpine:3.24", "1.27.5", ""},
+		{"no version tag", "golang:latest", "1.27.5", ""},
+		{"no tag", "golang", "1.27.5", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deriveDockerTag(tt.current, tt.goVersion); got != tt.want {
+				t.Errorf("deriveDockerTag(%q, %q) = %q, want %q", tt.current, tt.goVersion, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUpdateGoMod_FileNotFound(t *testing.T) {
 	err := New().UpdateGoMod(entities.UpdateProject{Name: "test", Path: "/nonexistent"}, entities.StrategyPatch, false, false)
 	if err == nil {

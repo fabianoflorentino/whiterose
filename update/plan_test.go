@@ -261,6 +261,95 @@ func TestPlanGoVersionUnverified(t *testing.T) {
 	}
 }
 
+func TestPlanGoVersionGuardBlocksPatch(t *testing.T) {
+	project := entities.UpdateProject{
+		Name:      "test",
+		Path:      writeGoMod(t, "1.27.1"),
+		GoMod:     &entities.GoModConfig{UpdateStrategy: entities.StrategyPatch},
+		GoVersion: &entities.GoVersionConfig{Version: "1.28.0"},
+	}
+
+	change, err := serviceWithReleases("1.28.0").PlanGoVersion(project, entities.StrategyPatch, false)
+	if err != nil {
+		t.Fatalf("PlanGoVersion() error = %v", err)
+	}
+
+	if change.Status != StatusBlocked {
+		t.Errorf("Status = %q, want blocked", change.Status)
+	}
+}
+
+func TestPlanGoVersionGuardBlocksMinorNoStable(t *testing.T) {
+	project := entities.UpdateProject{
+		Name:      "test",
+		Path:      writeGoMod(t, "1.27.1"),
+		GoMod:     &entities.GoModConfig{UpdateStrategy: entities.StrategyMinor},
+		GoVersion: &entities.GoVersionConfig{Version: "1.28.0"},
+	}
+
+	change, err := serviceWithReleases("1.27.4").PlanGoVersion(project, entities.StrategyMinor, false)
+	if err != nil {
+		t.Fatalf("PlanGoVersion() error = %v", err)
+	}
+
+	if change.Status != StatusBlocked {
+		t.Errorf("Status = %q, want blocked", change.Status)
+	}
+}
+
+func TestPlanGoVersionGuardMinorAllowsStable(t *testing.T) {
+	project := entities.UpdateProject{
+		Name:      "test",
+		Path:      writeGoMod(t, "1.27.1"),
+		GoMod:     &entities.GoModConfig{UpdateStrategy: entities.StrategyMinor},
+		GoVersion: &entities.GoVersionConfig{Version: "1.28.0"},
+	}
+
+	change, err := serviceWithReleases("1.28.0", "1.27.4").PlanGoVersion(project, entities.StrategyMinor, false)
+	if err != nil {
+		t.Fatalf("PlanGoVersion() error = %v", err)
+	}
+
+	if change.Status != StatusUpdate || change.Target != "1.28.0" {
+		t.Errorf("unexpected change: %+v", change)
+	}
+}
+
+func TestPlanGoVersionGuardMinorAllowsPatch(t *testing.T) {
+	project := entities.UpdateProject{
+		Name:      "test",
+		Path:      writeGoMod(t, "1.27.1"),
+		GoMod:     &entities.GoModConfig{UpdateStrategy: entities.StrategyMinor},
+		GoVersion: &entities.GoVersionConfig{Version: "1.27.5"},
+	}
+
+	change, err := serviceWithReleases("1.27.5", "1.27.1").PlanGoVersion(project, entities.StrategyMinor, false)
+	if err != nil {
+		t.Fatalf("PlanGoVersion() error = %v", err)
+	}
+
+	if change.Status != StatusUpdate || change.Target != "1.27.5" {
+		t.Errorf("unexpected change: %+v", change)
+	}
+}
+
+func TestPlanGoVersionNoGuardWhenNoGoMod(t *testing.T) {
+	project := entities.UpdateProject{
+		Name:      "test",
+		Path:      writeGoMod(t, "1.24.0"),
+		GoVersion: &entities.GoVersionConfig{Version: "1.27.1"},
+	}
+
+	change, err := serviceWithReleases("1.27.4", "1.27.1").PlanGoVersion(project, entities.StrategyPatch, false)
+	if err != nil {
+		t.Fatalf("PlanGoVersion() error = %v", err)
+	}
+
+	if change.Status != StatusUpdate || change.Target != "1.27.1" {
+		t.Errorf("unexpected change: %+v", change)
+	}
+}
+
 func TestPlanGoVersionVerifyNone(t *testing.T) {
 	project := entities.UpdateProject{
 		Name: "test",

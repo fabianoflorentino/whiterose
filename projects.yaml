@@ -4,7 +4,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -15,7 +15,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -26,7 +26,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -37,7 +37,7 @@ projects:
     goMod:
       updateStrategy: patch
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -48,7 +48,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -59,7 +59,7 @@ projects:
     goMod:
       updateStrategy: patch
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
 
   - name: secstudy
@@ -67,7 +67,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
 
   - name: seraph
@@ -75,7 +75,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -86,7 +86,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
 
   - name: stckcraw
@@ -94,7 +94,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -105,7 +105,7 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
     dockerImage:
       base: golang:1.27-alpine
@@ -116,5 +116,5 @@ projects:
     goMod:
       updateStrategy: minor
     goVersion:
-      version: "1.27.1"
+      version: "1.27.5"
       updateStrategy: minor
