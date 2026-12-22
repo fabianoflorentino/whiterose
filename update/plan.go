@@ -273,6 +273,10 @@ func (s *UpdateService) PlanDockerImage(project entities.UpdateProject, strategy
 		return PlannedChange{}, fmt.Errorf("failed to read Dockerfile: %w", err)
 	}
 
+	if project.DockerImage != nil && len(project.DockerImage.Images) > 0 {
+		return planDockerImages(project, string(content))
+	}
+
 	current := s.extractDockerImage(string(content))
 	if current == "" {
 		return PlannedChange{}, fmt.Errorf("could not find base image in Dockerfile")
@@ -285,6 +289,30 @@ func (s *UpdateService) PlanDockerImage(project entities.UpdateProject, strategy
 		}
 	}
 	return newChange(project, "docker image", current, target), nil
+}
+
+// planDockerImages plans the alignment of the Dockerfile to the explicitly
+// configured image list, matching by image name and tag suffix.
+func planDockerImages(project entities.UpdateProject, content string) (PlannedChange, error) {
+	var currents, targets []string
+	for _, ref := range project.DockerImage.Images {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		current := matchDockerImage(content, ref)
+		if current == "" || current == ref {
+			continue
+		}
+		currents = append(currents, current)
+		targets = append(targets, ref)
+	}
+
+	if len(currents) == 0 {
+		return newChange(project, "docker image", "", ""), nil
+	}
+
+	return newChange(project, "docker image", strings.Join(currents, ", "), strings.Join(targets, ", ")), nil
 }
 
 func newChange(project entities.UpdateProject, kind, current, target string) PlannedChange {

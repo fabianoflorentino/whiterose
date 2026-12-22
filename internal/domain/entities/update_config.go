@@ -23,6 +23,19 @@ type GoModConfig struct {
 type DockerImageConfig struct {
 	Base           string         `json:"base" yaml:"base"`
 	UpdateStrategy UpdateStrategy `json:"updateStrategy" yaml:"updateStrategy"`
+	Images         []string       `json:"images" yaml:"images"`
+}
+
+type GolangciLintConfig struct {
+	Version string `json:"version" yaml:"version"`
+}
+
+type HugoConfig struct {
+	Version string `json:"version" yaml:"version"`
+}
+
+type DependenciesConfig struct {
+	Security bool `json:"security" yaml:"security"`
 }
 
 type GoVersionConfig struct {

@@ -126,6 +126,16 @@ func (s *UpdateService) UpdateGoVersion(project entities.UpdateProject, strategy
 }
 
 func (s *UpdateService) UpdateDockerImage(project entities.UpdateProject, strategy entities.UpdateStrategy, major, dryRun bool) error {
+	dockerfilePath := filepath.Join(project.Path, "Dockerfile")
+	content, err := os.ReadFile(dockerfilePath)
+	if err != nil {
+		return fmt.Errorf("failed to read Dockerfile: %w", err)
+	}
+
+	if project.DockerImage != nil && len(project.DockerImage.Images) > 0 {
+		return s.updateDockerImages(project, string(content), dryRun)
+	}
+
 	change, err := s.PlanDockerImage(project, strategy, major)
 	if err != nil {
 		return err
@@ -136,18 +146,36 @@ func (s *UpdateService) UpdateDockerImage(project entities.UpdateProject, strate
 		return nil
 	}
 
-	dockerfilePath := filepath.Join(project.Path, "Dockerfile")
-	content, err := os.ReadFile(dockerfilePath)
-	if err != nil {
-		return fmt.Errorf("failed to read Dockerfile: %w", err)
-	}
-
 	newContent := strings.Replace(string(content), change.Current, change.Target, 1)
 	if err := os.WriteFile(dockerfilePath, []byte(newContent), 0644); err != nil {
 		return fmt.Errorf("failed to write Dockerfile: %w", err)
 	}
 
 	fmt.Printf("Updated Docker image in %s: %s -> %s\n", project.Name, change.Current, change.Target)
+	return nil
+}
+
+func (s *UpdateService) updateDockerImages(project entities.UpdateProject, content string, dryRun bool) error {
+	change, err := planDockerImages(project, content)
+	if err != nil {
+		return err
+	}
+
+	if dryRun {
+		fmt.Printf("[DRY RUN] Would update Docker images in %s: %s -> %s\n", project.Name, change.Current, change.Target)
+		return nil
+	}
+
+	if change.Status == StatusUpToDate {
+		return nil
+	}
+
+	newContent, _ := setDockerImageTags(content, project.DockerImage.Images)
+	if err := os.WriteFile(filepath.Join(project.Path, "Dockerfile"), []byte(newContent), 0644); err != nil {
+		return fmt.Errorf("failed to write Dockerfile: %w", err)
+	}
+
+	fmt.Printf("Updated Docker images in %s: %s -> %s\n", project.Name, change.Current, change.Target)
 	return nil
 }
 
@@ -399,26 +427,7 @@ func concreteGoTarget(project entities.UpdateProject) string {
 // while preserving the tag suffix (e.g. golang:1.27-alpine -> golang:1.27.5-alpine).
 // It returns "" when the image is not golang or the tag has no version prefix.
 func deriveDockerTag(current, goVersion string) string {
-	parts := strings.SplitN(current, ":", 2)
-	if len(parts) != 2 {
-		return ""
-	}
-
-	image := parts[0]
-	if !strings.Contains(image, "golang") {
-		return ""
-	}
-
-	tag := parts[1]
-	i := 0
-	for i < len(tag) && (tag[i] >= '0' && tag[i] <= '9' || tag[i] == '.') {
-		i++
-	}
-	if i == 0 {
-		return ""
-	}
-
-	return image + ":" + goVersion + tag[i:]
+	return deriveImageTag(current, "golang", goVersion)
 }
 
 func (s *UpdateService) updateGoModFile(path string, version string) error {
@@ -440,18 +449,23 @@ func (s *UpdateService) updateGoModFile(path string, version string) error {
 	return os.WriteFile(path, []byte(strings.Join(newLines, "\n")), 0644)
 }
 
-func (s *UpdateService) runGoModTidy(projectPath string) error {
+// runInDir runs a command in the given directory and returns its output.
+func (s *UpdateService) runInDir(dir, cmd string, args ...string) (string, error) {
 	origDir, err := os.Getwd()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = os.Chdir(origDir) }()
 
-	if err := os.Chdir(projectPath); err != nil {
-		return err
+	if err := os.Chdir(dir); err != nil {
+		return "", err
 	}
 
-	out, err := s.executor.Run("go", "mod", "tidy")
+	return s.executor.Run(cmd, args...)
+}
+
+func (s *UpdateService) runGoModTidy(projectPath string) error {
+	out, err := s.runInDir(projectPath, "go", "mod", "tidy")
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}

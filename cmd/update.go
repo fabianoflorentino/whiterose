@@ -20,6 +20,9 @@ var (
 	updateGoVersion      bool
 	updateDockerImage    bool
 	updatePackages       bool
+	updateGolangciLint   bool
+	updateHugo           bool
+	updateSecurity       bool
 	updateMajor          bool
 	updateConfigPath     string
 	updateList           bool
@@ -64,8 +67,9 @@ The command will:
 			return
 		}
 
-		if !updateGoMod && !updateGoVersion && !updateDockerImage && !updatePackages {
-			fmt.Println("Error: specify at least one of --go-mod, --go-version, --docker-image, or --packages")
+		if !updateGoMod && !updateGoVersion && !updateDockerImage && !updatePackages &&
+			!updateGolangciLint && !updateHugo && !updateSecurity {
+			fmt.Println("Error: specify at least one update flag (--go-version, --docker-image, --golangci-lint, --hugo, --security, --packages)")
 			os.Exit(1)
 		}
 
@@ -147,6 +151,51 @@ The command will:
 				}
 			}
 
+			if updateGolangciLint && project.GolangciLint != nil {
+				change, planErr := service.PlanGolangciLint(project)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating golangci-lint: %v\n", planErr)
+					continue
+				}
+				if change.Status != update.StatusUpToDate {
+					if err := service.UpdateGolangciLint(project, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating golangci-lint: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated golangci-lint")
+				}
+			}
+
+			if updateHugo && project.Hugo != nil {
+				change, planErr := service.PlanHugo(project)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating Hugo: %v\n", planErr)
+					continue
+				}
+				if change.Status != update.StatusUpToDate {
+					if err := service.UpdateHugo(project, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating Hugo: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated Hugo")
+				}
+			}
+
+			if updateSecurity && project.Dependencies != nil && project.Dependencies.Security {
+				change, planErr := service.PlanSecurity(project)
+				if planErr != nil {
+					fmt.Fprintf(os.Stderr, "Error updating dependencies: %v\n", planErr)
+					continue
+				}
+				if change.Status != update.StatusUpToDate {
+					if err := service.UpdateSecurity(project, updateDryRun); err != nil {
+						fmt.Fprintf(os.Stderr, "Error updating dependencies: %v\n", err)
+						continue
+					}
+					changes = append(changes, "Updated dependencies")
+				}
+			}
+
 			if updatePackages && project.GoMod != nil {
 				checker := update.NewVersionChecker()
 				err = checker.UpdatePackages(project.Path, "patch", updateDryRun)
@@ -198,6 +247,21 @@ func runDryRunPlan(service *update.UpdateService, list []entities.UpdateProject)
 			strategy := entities.ParseUpdateStrategy(project.DockerImage.UpdateStrategy.String())
 			change, err := service.PlanDockerImage(project, strategy, updateMajor)
 			changes = append(changes, dryRunChange(project, branch, "docker image", change, err))
+		}
+
+		if updateGolangciLint && project.GolangciLint != nil {
+			change, err := service.PlanGolangciLint(project)
+			changes = append(changes, dryRunChange(project, branch, "golangci-lint", change, err))
+		}
+
+		if updateHugo && project.Hugo != nil {
+			change, err := service.PlanHugo(project)
+			changes = append(changes, dryRunChange(project, branch, "hugo", change, err))
+		}
+
+		if updateSecurity && project.Dependencies != nil && project.Dependencies.Security {
+			change, err := service.PlanSecurity(project)
+			changes = append(changes, dryRunChange(project, branch, "dependencies", change, err))
 		}
 	}
 
@@ -416,6 +480,9 @@ func init() {
 	_ = updateCmd.Flags().MarkDeprecated("go-mod", "use --go-version instead")
 	updateCmd.Flags().BoolVarP(&updateDockerImage, "docker-image", "d", false, "Update/List Docker base image")
 	updateCmd.Flags().BoolVarP(&updatePackages, "packages", "p", false, "Update Go packages to latest versions")
+	updateCmd.Flags().BoolVar(&updateGolangciLint, "golangci-lint", false, "Align golangci-lint version in CI workflows to the configured target")
+	updateCmd.Flags().BoolVar(&updateHugo, "hugo", false, "Align Hugo version (.tool-versions, Dockerfile, CI) to the configured target")
+	updateCmd.Flags().BoolVar(&updateSecurity, "security", false, "Scan dependencies for vulnerabilities (govulncheck) and upgrade fixed modules")
 	updateCmd.Flags().BoolVarP(&updateMajor, "major", "m", false, "Update major version (requires confirmation)")
 	updateCmd.Flags().BoolVarP(&updateList, "list", "l", false, "List available updates instead of updating")
 	updateCmd.Flags().BoolVarP(&updatePR, "pr", "r", false, "Create pull request after pushing (requires gh cli)")

@@ -12,10 +12,28 @@ func toolVersionsPath(projectPath string) string {
 	return filepath.Join(projectPath, toolVersionsFile)
 }
 
-// setToolVersionsGoVersion rewrites the "golang" line of .tool-versions to the
-// given version, preserving every other line (k6, golangci-lint, hugo, ...).
-// It returns false when the file does not exist or has no golang line.
-func setToolVersionsGoVersion(projectPath, version string) (bool, error) {
+// readToolVersion returns the version pinned for a tool in .tool-versions,
+// or "" when the file or the tool line does not exist.
+func readToolVersion(projectPath, tool string) string {
+	content, err := os.ReadFile(toolVersionsPath(projectPath))
+	if err != nil {
+		return ""
+	}
+
+	for _, line := range strings.Split(string(content), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 && fields[0] == tool {
+			return fields[1]
+		}
+	}
+
+	return ""
+}
+
+// setToolVersion rewrites the "<tool> <version>" line of .tool-versions to the
+// given version, preserving every other line. It returns false when the file
+// does not exist or has no such tool line.
+func setToolVersion(projectPath, tool, version string) (bool, error) {
 	path := toolVersionsPath(projectPath)
 
 	content, err := os.ReadFile(path)
@@ -29,13 +47,9 @@ func setToolVersionsGoVersion(projectPath, version string) (bool, error) {
 	lines := strings.Split(string(content), "\n")
 	updated := false
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		fields := strings.Fields(trimmed)
-		if len(fields) >= 2 && fields[0] == "golang" {
-			lines[i] = "golang " + version
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 && fields[0] == tool {
+			lines[i] = tool + " " + version
 			updated = true
 		}
 	}
@@ -49,4 +63,9 @@ func setToolVersionsGoVersion(projectPath, version string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// setToolVersionsGoVersion is kept for backwards compatibility.
+func setToolVersionsGoVersion(projectPath, version string) (bool, error) {
+	return setToolVersion(projectPath, "golang", version)
 }
