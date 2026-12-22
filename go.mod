@@ -1,6 +1,6 @@
 module github.com/fabianoflorentino/whiterose
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/go-git/go-git/v5 v5.16.2
