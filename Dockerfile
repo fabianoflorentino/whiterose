@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine3.23 AS base
+FROM golang:1.27.5-alpine AS base
 
 WORKDIR /whiterose
 
