@@ -16,6 +16,7 @@ type UpdateService struct {
 	prBase   string
 	executor CommandExecutor
 	push     bool
+	noBranch bool
 	releases ReleaseSource
 }
 
@@ -71,6 +72,12 @@ func (s *UpdateService) SetPRBase(base string) {
 // SetPush controls whether update branches are pushed to origin.
 func (s *UpdateService) SetPush(push bool) {
 	s.push = push
+}
+
+// SetNoBranch controls whether updates are committed to the current branch
+// instead of creating a new one.
+func (s *UpdateService) SetNoBranch(noBranch bool) {
+	s.noBranch = noBranch
 }
 
 func (s *UpdateService) UpdateGoMod(project entities.UpdateProject, strategy entities.UpdateStrategy, major, dryRun bool) error {
@@ -190,30 +197,41 @@ func (s *UpdateService) CreateBranchAndCommit(project entities.UpdateProject, ch
 	}
 
 	branchName := "update/" + entities.GetTimestampedBranchName()
-
-	cmd := exec.Command("git", "checkout", "-b", branchName)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("failed to create branch %s: %w\n%s", branchName, err, out)
+	if s.noBranch {
+		out, err := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD").Output()
+		if err != nil {
+			return "", fmt.Errorf("failed to get current branch: %w", err)
+		}
+		branchName = strings.TrimSpace(string(out))
+	} else {
+		cmd := exec.Command("git", "checkout", "-b", branchName)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("failed to create branch %s: %w\n%s", branchName, err, out)
+		}
 	}
 
-	for _, file := range []string{"go.mod", "go.sum", "Dockerfile", ".tool-versions"} {
+	for _, file := range []string{"go.mod", "go.sum", "Dockerfile", ".tool-versions", ".github/workflows"} {
 		if _, err := os.Stat(filepath.Join(projectPath, file)); err != nil {
 			continue
 		}
 
-		cmd = exec.Command("git", "add", "--", file)
+		cmd := exec.Command("git", "add", "--", file)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("git add %s failed: %w\n%s", file, err, out)
 		}
 	}
 
 	commitMsg := "chore: update dependencies\n\n" + strings.Join(changes, "\n")
-	cmd = exec.Command("git", "commit", "-m", commitMsg)
+	cmd := exec.Command("git", "commit", "-m", commitMsg)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit failed: %w\n%s", err, out)
 	}
 
-	fmt.Printf("Created branch %s with commit\n", branchName)
+	if s.noBranch {
+		fmt.Printf("Committed to branch %s\n", branchName)
+	} else {
+		fmt.Printf("Created branch %s with commit\n", branchName)
+	}
 
 	if !s.push {
 		fmt.Println("Skipped push (--no-push)")

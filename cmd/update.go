@@ -31,6 +31,7 @@ var (
 	updateDryRun         bool
 	updateBase           string
 	updateNoPush         bool
+	updateNoBranch       bool
 	updateAllowDowngrade bool
 	updateOffline        bool
 	updateRefresh        bool
@@ -82,6 +83,7 @@ The command will:
 
 		service := update.New()
 		service.SetPush(!updateNoPush)
+		service.SetNoBranch(updateNoBranch)
 		service.ConfigureReleases(updateOffline, updateRefresh)
 
 		projects, err := service.LoadUpdateConfig(updateConfigPath)
@@ -489,6 +491,7 @@ func init() {
 	updateCmd.Flags().BoolVarP(&updateReport, "report", "e", false, "Generate a report with available updates and optionally create PR")
 	updateCmd.Flags().BoolVarP(&updateDryRun, "dry-run", "n", false, "Show what would be updated without making changes")
 	updateCmd.Flags().BoolVar(&updateNoPush, "no-push", false, "Create the update branch/commit locally without pushing to origin")
+	updateCmd.Flags().BoolVar(&updateNoBranch, "no-branch", false, "Commit to the current branch instead of creating a new update branch")
 	updateCmd.Flags().BoolVar(&updateAllowDowngrade, "allow-downgrade", false, "Allow downgrading the Go version without confirmation")
 	updateCmd.Flags().BoolVar(&updateOffline, "offline", false, "Use only cached Go releases (no network)")
 	updateCmd.Flags().BoolVar(&updateRefresh, "refresh-versions", false, "Ignore the Go releases cache and fetch again")
