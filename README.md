@@ -15,6 +15,7 @@ Whiterose is a CLI tool written in Go that automates the setup of multiple Git r
 ## Requirements
 
 - Go 1.26+
+- GitHub CLI (`gh`) installed and authenticated locally (`gh auth login` with `repo` scope) &mdash; required by `update --pr` and `promote`
 - SSH keys (for cloning via SSH)
 - `.env` file in your home directory (required, for environment configuration)
 - `.config.json` file in your home directory (required, for repository configuration and applications)
@@ -149,9 +150,37 @@ This will clone all repositories listed in your config file and check out the ap
     - `--pr, -p` &mdash; Create pull request after update
     - `--base, -b` &mdash; Base branch for PR (default: main)
     - `--config, -c` &mdash; Path to update config file
+- `promote` &mdash; Check open PRs and CI checks, then merge eligible PRs into the base branch
+  - Prerequisite: `gh` installed and authenticated (`gh auth login`; `gh auth status` must succeed)
+  - For each project in the config file, verifies:
+    1. Checked out branch is not the base branch (default `main`) and the working tree is clean
+    2. An open PR exists for that branch targeting the base branch, with local HEAD matching the PR head
+    3. All CI checks passed (`pass`/`skipping` only; `pending`/`fail`/`cancel` block promotion)
+  - Prompts per eligible PR before merging (skip confirmation with `--yes`; report only with `--dry-run` or `--json`)
+  - Flags:
+    - `--config, -c` &mdash; Path to projects config file (default `projects.yaml`)
+    - `--base` &mdash; Base branch / merge target (default: main)
+    - `--method` &mdash; Merge strategy: `merge`, `squash`, or `rebase` (default: merge)
+    - `--yes` &mdash; Skip per-project merge confirmation
+    - `--dry-run, -n` &mdash; Only report PR/CI status
+    - `--json` &mdash; Output as JSON (implies `--dry-run`)
 - `completion` &mdash; Generate shell autocompletion scripts
 
 Use `whiterose [command] --help` for more information about each command and its flags.
+
+### GitHub CLI setup
+
+Both `update --pr` and `promote` depend on the GitHub CLI being configured locally:
+
+```sh
+# Install (Arch, Debian/Ubuntu, macOS)
+sudo pacman -S github-cli        # or: sudo apt install gh / brew install gh
+
+gh auth login
+gh auth status                   # must show an active account
+```
+
+Without an authenticated `gh`, `promote` exits with an error explaining the requirement.
 
 ## Environment Variables
 
@@ -187,7 +216,8 @@ image:
 ## Project Structure
 
 - `main.go`: Entry point, loads environment and executes commands
-- `cmd/`: CLI commands (`setup`, `pre-req`, `docker`, `update`)
+- `cmd/`: CLI commands (`setup`, `pre-req`, `docker`, `update`, `status`, `promote`)
+- `promote/`: PR/CI validation and merge logic
 - `git/`: Git operations (clone, checkout)
 - `prereq/`: Environment validation utilities
 - `setup/`: Setup logic for cloning repositories
