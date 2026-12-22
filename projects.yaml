@@ -6,6 +6,8 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    dependencies:
+      security: true
     dockerImage:
       base: golang:1.27-alpine
       updateStrategy: minor
@@ -17,6 +19,12 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    golangciLint:
+      version: "v2.16.0"
+    hugo:
+      version: "0.173.0"
+    dependencies:
+      security: true
     dockerImage:
       base: golang:1.27-alpine
       updateStrategy: minor
@@ -39,6 +47,8 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    hugo:
+      version: "0.173.0"
     dockerImage:
       base: golang:1.27-alpine
       updateStrategy: minor
@@ -77,6 +87,8 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    hugo:
+      version: "0.173.0"
     dockerImage:
       base: golang:1.27-alpine
       updateStrategy: minor
@@ -88,6 +100,10 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    hugo:
+      version: "0.173.0"
+    dependencies:
+      security: true
 
   - name: stckcraw
     path: /data/projects/stckcraw
@@ -107,6 +123,10 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    golangciLint:
+      version: "v2.16.0"
+    hugo:
+      version: "0.173.0"
     dockerImage:
       base: golang:1.27-alpine
       updateStrategy: minor
@@ -118,3 +138,5 @@ projects:
     goVersion:
       version: "1.27.5"
       updateStrategy: minor
+    dependencies:
+      security: true
