@@ -64,6 +64,67 @@ func setDockerImageVersions(dockerfile, imageSubstr, newVersion string) (string,
 	return strings.Join(lines, "\n"), changed
 }
 
+// resolveImageTag returns the best available tag for the target version,
+// preferring one with the current suffix. It falls back to the exact version,
+// then to the shortest tag that starts with "version-", and finally "".
+func resolveImageTag(tags []string, version, suffix string) string {
+	if version == "" {
+		return ""
+	}
+
+	tagSet := make(map[string]bool, len(tags))
+	for _, t := range tags {
+		tagSet[t] = true
+	}
+
+	if suffix != "" && tagSet[version+suffix] {
+		return version + suffix
+	}
+	if tagSet[version] {
+		return version
+	}
+
+	prefix := version + "-"
+	best := ""
+	for _, t := range tags {
+		if !strings.HasPrefix(t, prefix) {
+			continue
+		}
+		if best == "" || len(t) < len(best) {
+			best = t
+		}
+	}
+	return best
+}
+
+// deriveImageTagResolved derives a valid image tag for newVersion, preserving
+// the current suffix when it exists in the registry and falling back to the
+// closest valid tag (or the naive derivation when the registry is unavailable).
+func (s *UpdateService) deriveImageTagResolved(current, imageSubstr, newVersion string) string {
+	image, tag, ok := splitImageRef(current)
+	if !ok || !strings.Contains(image, imageSubstr) {
+		return ""
+	}
+
+	_, suffix := splitTag(tag)
+
+	tags, err := s.fetchImageTags(image)
+	if err != nil || len(tags) == 0 {
+		return deriveImageTag(current, imageSubstr, newVersion)
+	}
+
+	if resolved := resolveImageTag(tags, newVersion, suffix); resolved != "" {
+		return image + ":" + resolved
+	}
+	return deriveImageTag(current, imageSubstr, newVersion)
+}
+
+// fetchImageTags returns the tags available for an image, consulting Docker Hub
+// (with a GHCR fallback for non-Docker-Hub images).
+func (s *UpdateService) fetchImageTags(image string) ([]string, error) {
+	return dockerHubTags(s.httpClient, image)
+}
+
 // splitTag splits a Docker image tag into its leading version (digits and dots)
 // and the remaining suffix.
 func splitTag(tag string) (version, suffix string) {

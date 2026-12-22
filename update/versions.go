@@ -252,26 +252,28 @@ func (vc *VersionChecker) ListDockerUpdates(imageName string) error {
 	return nil
 }
 
-func (vc *VersionChecker) fetchDockerHubTags(image string) ([]string, error) {
-	url := fmt.Sprintf("https://hub.docker.com/v2/repositories/%s/tags?page_size=25", image)
-	if strings.Contains(image, "/") {
-		image = strings.ReplaceAll(image, "/", "%2F")
-		url = fmt.Sprintf("https://hub.docker.com/v2/repositories/%s/tags?page_size=25", image)
+// dockerHubTags fetches tags for an image from Docker Hub, falling back to
+// GHCR when the image is not found (404).
+func dockerHubTags(client HTTPClient, image string) ([]string, error) {
+	repo := image
+	if !strings.Contains(repo, "/") {
+		repo = "library/" + repo
 	}
 
+	url := fmt.Sprintf("https://hub.docker.com/v2/repositories/%s/tags?page_size=100", repo)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	resp, err := vc.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == 404 {
-		return vc.fetchGHCRTags(image)
+		return ghcrTags(client, image)
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -297,9 +299,10 @@ func (vc *VersionChecker) fetchDockerHubTags(image string) ([]string, error) {
 	return tags, nil
 }
 
-func (vc *VersionChecker) fetchGHCRTags(image string) ([]string, error) {
+// ghcrTags fetches tags for an image from GHCR.
+func ghcrTags(client HTTPClient, image string) ([]string, error) {
 	url := fmt.Sprintf("https://ghcr.io/v2/%s/tags/list", image)
-	resp, err := vc.httpClient.Get(url)
+	resp, err := client.Get(url)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +322,14 @@ func (vc *VersionChecker) fetchGHCRTags(image string) ([]string, error) {
 	}
 
 	return result.Tags, nil
+}
+
+func (vc *VersionChecker) fetchDockerHubTags(image string) ([]string, error) {
+	return dockerHubTags(vc.httpClient, image)
+}
+
+func (vc *VersionChecker) fetchGHCRTags(image string) ([]string, error) {
+	return ghcrTags(vc.httpClient, image)
 }
 
 func (vc *VersionChecker) extractMajorVersion(tag string) string {

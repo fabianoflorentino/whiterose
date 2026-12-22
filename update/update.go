@@ -13,20 +13,27 @@ import (
 )
 
 type UpdateService struct {
-	prBase   string
-	executor CommandExecutor
-	push     bool
-	noBranch bool
-	releases ReleaseSource
+	prBase     string
+	executor   CommandExecutor
+	httpClient HTTPClient
+	push       bool
+	noBranch   bool
+	releases   ReleaseSource
 }
 
 func New() *UpdateService {
 	return &UpdateService{
-		prBase:   "main",
-		push:     true,
-		executor: &RealCommandExecutor{},
-		releases: defaultReleaseSource(),
+		prBase:     "main",
+		push:       true,
+		executor:   &RealCommandExecutor{},
+		httpClient: &RealHTTPClient{},
+		releases:   defaultReleaseSource(),
 	}
+}
+
+// SetHTTPClient overrides the HTTP client used to query image registries.
+func (s *UpdateService) SetHTTPClient(client HTTPClient) {
+	s.httpClient = client
 }
 
 // SetReleaseSource overrides where released Go versions come from.

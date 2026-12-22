@@ -1,6 +1,9 @@
 package update
 
 import (
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,6 +222,101 @@ func TestPlanSecurity(t *testing.T) {
 	}
 	if !strings.Contains(change.Target, "golang.org/x/net@v0.64.0") {
 		t.Errorf("unexpected target: %+v", change)
+	}
+}
+
+func TestResolveImageTag(t *testing.T) {
+	tags := []string{"1.27.5-alpine", "1.27.5-bookworm", "1.27.4-alpine3.23", "1.27-alpine"}
+
+	tests := []struct {
+		name            string
+		version, suffix string
+		want            string
+	}{
+		{"exact suffix", "1.27.4", "-alpine3.23", "1.27.4-alpine3.23"},
+		{"exact version", "1.27-alpine", "", "1.27-alpine"},
+		{"fallback shortest", "1.27.5", "-alpine3.23", "1.27.5-alpine"},
+		{"no match", "1.28.0", "-alpine3.23", ""},
+		{"empty version", "", "-alpine", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveImageTag(tags, tt.version, tt.suffix); got != tt.want {
+				t.Errorf("resolveImageTag(%q, %q) = %q, want %q", tt.version, tt.suffix, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeriveImageTagResolved(t *testing.T) {
+	service := New()
+	service.SetHTTPClient(&mocks.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Body: io.NopCloser(strings.NewReader(
+					`{"results":[{"name":"1.27.5-alpine"},{"name":"1.27.5-bookworm"},{"name":"1.27.4-alpine3.23"}]}`,
+				)),
+			}, nil
+		},
+	})
+
+	got := service.deriveImageTagResolved("golang:1.26-alpine3.23", "golang", "1.27.5")
+	if got != "golang:1.27.5-alpine" {
+		t.Errorf("deriveImageTagResolved = %q, want golang:1.27.5-alpine", got)
+	}
+}
+
+func TestDeriveImageTagResolvedFallbackOffline(t *testing.T) {
+	service := New()
+	service.SetHTTPClient(&mocks.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("network down")
+		},
+	})
+
+	got := service.deriveImageTagResolved("golang:1.27-alpine", "golang", "1.27.5")
+	if got != "golang:1.27.5-alpine" {
+		t.Errorf("deriveImageTagResolved = %q, want naive fallback golang:1.27.5-alpine", got)
+	}
+}
+
+func TestPlanDockerImageUsesValidatedTag(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmp, "Dockerfile"), []byte("FROM golang:1.26-alpine3.23\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte("module example.com/test\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".tool-versions"), []byte("golang 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	service := New()
+	service.SetHTTPClient(&mocks.MockHTTPClient{
+		DoFunc: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Body: io.NopCloser(strings.NewReader(
+					`{"results":[{"name":"1.27.5-alpine"},{"name":"1.27.5-bookworm"}]}`,
+				)),
+			}, nil
+		},
+	})
+
+	change, err := service.PlanDockerImage(entities.UpdateProject{
+		Name:        "test",
+		Path:        tmp,
+		GoVersion:   &entities.GoVersionConfig{Version: "go1.27.5"},
+		DockerImage: &entities.DockerImageConfig{UpdateStrategy: "patch"},
+	}, "patch", false)
+	if err != nil {
+		t.Fatalf("PlanDockerImage failed: %v", err)
+	}
+	if change.Target != "golang:1.27.5-alpine" {
+		t.Fatalf("expected golang:1.27.5-alpine, got %s", change.Target)
 	}
 }
 

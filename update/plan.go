@@ -284,7 +284,7 @@ func (s *UpdateService) PlanDockerImage(project entities.UpdateProject, strategy
 
 	target := s.calculateNewDockerImage(current, strategy, major)
 	if goTarget := concreteGoTarget(project); goTarget != "" {
-		if derived := deriveDockerTag(current, goTarget); derived != "" {
+		if derived := s.deriveImageTagResolved(current, "golang", goTarget); derived != "" {
 			target = derived
 		}
 	}
